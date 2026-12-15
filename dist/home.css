@@ -68,7 +68,7 @@ summary::-webkit-details-marker {display:none}
 .projects {padding:2px 10px 6px 12px;background:var(--paper);font-size:.93em}
 .projects a {display:block;padding:6px 0}
 .projects a:hover {text-decoration:underline}
-.line {color:rgb(var(--blue-rgb));font-weight:400;font-size:calc(40.01 * var(--unit))}
+.line {color:var(--navy);font-weight:400;font-size:calc(40.01 * var(--unit))}
 .line em {font-family:"Libre Caslon Text",Georgia,serif;font-style:italic}
 .line span {white-space:nowrap;top:53.48%;transform:translateY(-46%)}
 .build {left:calc(50% - 539 * var(--unit))}
