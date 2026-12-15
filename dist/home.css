@@ -13,7 +13,9 @@
 }
 :root {
   color-scheme:light;
-  --paper:#fffdf7;
+  --paper:#f5f5f5;
+  --navy:#080638;
+  --blue-rgb:0 110 199; /* #006ec7, shared with both particle renderers */
   --unit:min(calc(100vw / 1512),calc(100vh / 804));
   --gutter:max(24px,2.844vw);
   --foot:max(22px,4.975vh,env(safe-area-inset-bottom));
@@ -42,6 +44,7 @@ a,summary,button {transition:opacity .18s}
 a:hover,summary:hover {opacity:.63}
 :focus-visible {outline:2px solid currentColor;outline-offset:4px}
 h1 {
+  color:var(--navy);
   left:50%;
   top:calc(var(--mark-top) + .545 * var(--mark));
   transform:translate(-50%,-50%);
@@ -65,7 +68,7 @@ summary::-webkit-details-marker {display:none}
 .projects {padding:2px 10px 6px 12px;background:var(--paper);font-size:.93em}
 .projects a {display:block;padding:6px 0}
 .projects a:hover {text-decoration:underline}
-.line {font-weight:400;font-size:calc(40.01 * var(--unit))}
+.line {color:rgb(var(--blue-rgb));font-weight:400;font-size:calc(40.01 * var(--unit))}
 .line em {font-family:"Libre Caslon Text",Georgia,serif;font-style:italic}
 .line span {white-space:nowrap;top:53.48%;transform:translateY(-46%)}
 .build {left:calc(50% - 539 * var(--unit))}

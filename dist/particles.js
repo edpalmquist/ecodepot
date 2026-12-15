@@ -17,6 +17,7 @@ document.querySelectorAll('a[aria-disabled]').forEach(link => {
 });
 
 const canvas = document.querySelector('canvas');
+const [red,green,blue]=getComputedStyle(canvas).getPropertyValue('--blue-rgb').trim().split(/\s+/).map(Number);
 const desktopCount = 36000, compactCount = 15700;
 const frame = new Float32Array(desktopCount * 3);
 const gl = canvas.getContext('webgl', {alpha:true, depth:false, antialias:false, powerPreference:'low-power'});
@@ -203,13 +204,15 @@ function gpuRenderer(gl){
     }`);
   compile(gl.FRAGMENT_SHADER,`
     precision mediump float;
+    uniform vec3 inkColor;
     void main(){
       float coverage=1.-smoothstep(.22,.5,length(gl_PointCoord-vec2(.5)));
-      gl_FragColor=vec4(0.,0.,0.,coverage);
+      gl_FragColor=vec4(inkColor*coverage,coverage);
     }`);
   gl.linkProgram(program);
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
+  gl.uniform3f(gl.getUniformLocation(program,'inkColor'),red/255,green/255,blue/255);
   gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
   const at=gl.getAttribLocation(program,'particle');
   gl.enableVertexAttribArray(at);
@@ -226,7 +229,7 @@ function gpuRenderer(gl){
   };
 }
 
-// Without WebGL, composite black dots into one transparent bitmap per frame.
+// Without WebGL, composite the dots into one transparent bitmap per frame.
 function bitmapRenderer(ctx){
   let image;
   return ()=>{
@@ -242,6 +245,7 @@ function bitmapRenderer(ctx){
         const q=((u-x)**2+(v-y)**2)/(r*r);
         if(q>=1)continue;
         const a=clamp((1-sqrt(q))/.56),k=(v*w+u)*4+3;
+        rgba[k-3]=red;rgba[k-2]=green;rgba[k-1]=blue;
         rgba[k]+=(255-rgba[k])*a*a*(3-2*a);
       }
     }

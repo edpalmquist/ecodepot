@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="80" height="80" viewBox="46 55 80 80" fill="none"><rect x="46" y="55" width="80" height="80" fill="url(#pattern0_1023_4882)" />
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="80" height="80" viewBox="46 55 80 80" fill="none">
+<mask id="mark" mask-type="alpha"><rect x="46" y="55" width="80" height="80" fill="url(#pattern0_1023_4882)" /></mask>
+<rect x="46" y="55" width="80" height="80" fill="#006ec7" mask="url(#mark)" />
 <defs><pattern id="pattern0_1023_4882" patternContentUnits="objectBoundingBox" width="1" height="1">
 <use xlink:href="#image0_1023_4882" transform="scale(0.00108814)" />
 </pattern>
