@@ -17,7 +17,10 @@ document.querySelectorAll('a[aria-disabled]').forEach(link => {
 });
 
 const canvas = document.querySelector('canvas');
-const ctx = canvas.getContext('2d');
+const desktopCount = 36000, compactCount = 15700;
+const frame = new Float32Array(desktopCount * 3);
+const gl = canvas.getContext('webgl', {alpha:true, depth:false, antialias:false, powerPreference:'low-power'});
+let paint = gl ? gpuRenderer(gl) : bitmapRenderer(canvas.getContext('2d'));
 const motion = document.querySelector('.motion');
 const seal = document.querySelector('.seal img');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -34,7 +37,7 @@ const rand = sequence(8124);
 
 // Alternate spatial axes so adjacent particles stay together through a morph.
 function order(points,axis=0){
-  if(points.length<=96)return points;
+  if(points.length<=24)return points;
   points.sort((a,b)=>a[axis]-b[axis]);
   const half=points.length>>1;
   return order(points.slice(0,half),1-axis).concat(order(points.slice(half),1-axis));
@@ -46,12 +49,12 @@ async function silhouette(name,n){
   img.src = 'assets/'+name+'.svg';
   await img.decode();
   const stamp = document.createElement('canvas');
-  stamp.width = stamp.height = 600;
+  stamp.width = stamp.height = 1200;
   const c = stamp.getContext('2d',{willReadFrequently:true});
-  const scale = 584/max(img.naturalWidth,img.naturalHeight);
+  const scale = 1168/max(img.naturalWidth,img.naturalHeight);
   const w=img.naturalWidth*scale,h=img.naturalHeight*scale;
-  c.drawImage(img,300-w/2,300-h/2,w,h);
-  const data = c.getImageData(0,0,600,600).data;
+  c.drawImage(img,600-w/2,600-h/2,w,h);
+  const data = c.getImageData(0,0,1200,1200).data;
   const ink=[];
   for(let i=3;i<data.length;i+=4)if(data[i]>127)ink.push(i>>2);
   if(!ink.length)throw Error('Empty particle mask: '+name);
@@ -61,14 +64,17 @@ async function silhouette(name,n){
   for(let i=0;i<n;i++){
     // Stratify across the silhouette to retain narrow chair legs and fine strokes.
     const p=ink[floor((i+random())*ink.length/n)];
-    const x=(p%600+random()-300)/600, y=(floor(p/600)+random()-300)/600;
-    const loose = random()>.895?random()**2:0;
+    const x=(p%1200+random()-600)/1200, y=(floor(p/1200)+random()-600)/1200;
+    const loose = random()>.94?random()**2:0;
     points.push([size*x+(random()-.5)*loose*.34,size*y+(random()-.5)*loose*.34,loose]);
   }
-  return order(points);
+  const sorted = order(points);
+  const model = new Float32Array(n*3);
+  for(let i=0;i<n;i++)model.set(sorted[i],i*3);
+  return model;
 }
 
-let W,H,S,cx,cy,pixel,cloud,forms=[],particles,offset,spreadX,spreadY;
+let W,H,S,cx,cy,pixel,forms=[],particles,offset,count;
 let time=0,raf=0,last=null,paused=reduced.matches,ready=false,tilt=0,yaw=0,lastUser=-10;
 const mouse = {active:false,x:0,y:0,vx:0,vy:0,id:null};
 
@@ -77,36 +83,29 @@ function resize(){
   if(!W||!H)return;
   pixel=min(devicePixelRatio||1,2.5,sqrt(8500000/(W*H)));
   canvas.width=Math.round(W*pixel);canvas.height=Math.round(H*pixel);
-  ctx.setTransform(pixel,0,0,pixel,0,0);
-  ctx.fillStyle='#000';
+  count=min(W,H)<580?compactCount:desktopCount;
   cx=W*.5;
   if(portrait.matches){
     const bottom=H*.777;
     const top=min(H*.34,document.querySelector('nav').getBoundingClientRect().bottom+6);
     cy=(bottom+top)/2;
     S=min(W*.91,(bottom-top)*1.02);
-    // Keep the wide introductory cloud between the menu and the tagline.
-    spreadX=min(1, W*.56/S);
-    spreadY=.77;
   }else{
     S=min(W/1512,H/804)*600;
     cy=H*430/804;
-    spreadX=spreadY=1;
   }
   end();
   if(ready)draw(0);
 }
 
-// Preserve the diffuse frame between forms and leave each silhouette still long enough to read.
-const intro=2.45, morph=1.82, hold=5, cloudHold=1.35;
-const period=morph*2+hold+cloudHold;
+// Hold the current silhouette, then interpolate directly into the next one.
+// All particles reach the target before the index advances, including search → logo.
+const morph=1.82, hold=5;
+const period=hold+morph;
 function draw(dt){
-  ctx.clearRect(0,0,W,H);
-  const elapsed=max(0,time-intro);
-  const index=floor(elapsed/period)%names.length;
-  const phase=elapsed%period, returning=phase>=morph+hold;
-  const target=forms[index];
-  const age=returning?phase-morph-hold:phase;
+  const index=floor(time/period)%names.length;
+  const source=forms[index],target=forms[(index+1)%names.length];
+  const age=time%period-hold;
   const force=mouse.active && time-lastUser<1.35;
   const recovery=Math.exp(-dt*8.2), extra=clamp((1.36-(time-lastUser))*2.6);
   const ease=1-Math.exp(-dt*3);
@@ -114,22 +113,20 @@ function draw(dt){
   tilt+=((force?mouse.y*.056:0)-tilt)*ease;
   const turn=.037*sin(time*.56)+yaw, slope=.013*cos(time*.81)+tilt;
   const range2=(mouse.id !== null ? .203 : .17)**2;
-  const dotScale=max(.61,(S/600)**.8);
-  ctx.beginPath();
-  for(let i=0;i<cloud.length;i++){
-    const j=i*5,k=i*4;
+  const dotScale=max(.32,(S/600)**.88)*sqrt(desktopCount/count);
+  const stride=desktopCount/count;
+  for(let i=0;i<count;i++){
+    // Take samples throughout the sorted model on small screens.
+    const slot=floor(i*stride),j=slot*5,k=slot*4,p=slot*3;
     const seed=particles[j],a=particles[j+1],b=particles[j+2],c=particles[j+3],d=particles[j+4];
-    const start=cloud[i],dest=target[i];
-    const u=clamp((age-.44*b-.13*a)/1.24);
-    const smooth=u*u*(3-2*u);
-    const mix=returning?1-smooth:smooth;
-    const burst=4*mix*(1-mix),twist=(a-.5)*.34*burst;
-    const drift=(1-mix)*.014+mix*(.003+dest[2]*.055);
+    const u=clamp((age-.28*b-.12*a)/(morph-.4));
+    const mix=u*u*(3-2*u);
+    const drift=.003+(source[p+2]*(1-mix)+target[p+2]*mix)*.055;
     const pulse=sin(a*TAU+time*(.61+.82*c));
-    let x=start[0]*spreadX*(1-mix)+dest[0]*mix;
-    let y=start[1]*spreadY*(1-mix)+dest[1]*mix;
-    x+=burst*(c-.5)*.32+twist*2*y+turn*(b-.5)*.43+drift*pulse;
-    y+=burst*((seed-.5)*.38-.048)-twist*2*x+slope*(b-.5)*.43+drift*cos(b*TAU+time*(.61+.52*seed));
+    const travelX=target[p]-source[p],travelY=target[p+1]-source[p+1];
+    const curve=mix*(1-mix)*(seed-.5)*.8;
+    const x=source[p]+travelX*mix-travelY*curve+turn*(b-.5)*.43+drift*pulse;
+    const y=source[p+1]+travelY*mix+travelX*curve+slope*(b-.5)*.43+drift*cos(b*TAU+time*(.61+.52*seed));
 
     // Original spring, repulsion and pointer velocity model in canvas-local coordinates.
     let dx=offset[k],dy=offset[k+1],vx=offset[k+2],vy=offset[k+3];
@@ -150,11 +147,78 @@ function draw(dt){
       offset[k]=dx;offset[k+1]=dy;offset[k+2]=vx;offset[k+3]=vy;
     }
     const X=fitEdge(cx+S*x,S*dx,W,b),Y=fitEdge(cy+S*y,S*dy,H,a);
-    const radius=dotScale*(start[2]+mix*(1.57+.52*d-start[2]))*(1+.045*pulse);
-    ctx.moveTo(X+radius,Y);
-    ctx.arc(X,Y,radius,0,TAU);
+    const out=i*3;
+    frame[out]=X;
+    frame[out+1]=Y;
+    frame[out+2]=max(1.25,pixel*dotScale*(1.4+1.27*d)*(.91+.18*c+.045*pulse));
   }
-  ctx.fill();
+  paint();
+}
+
+// A single point draw keeps the denser animation responsive on HiDPI screens.
+function gpuRenderer(gl){
+  const program=gl.createProgram();
+  function compile(type,source){
+    const shader=gl.createShader(type);
+    gl.shaderSource(shader,source);
+    gl.compileShader(shader);
+    if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+    gl.deleteShader(shader);
+  }
+  compile(gl.VERTEX_SHADER,`
+    attribute vec3 particle;
+    uniform vec2 viewport;
+    void main(){
+      gl_Position=vec4((2.0*particle.xy/viewport-1.0)*vec2(1.,-1.),0.,1.);
+      gl_PointSize=particle.z;
+    }`);
+  compile(gl.FRAGMENT_SHADER,`
+    precision mediump float;
+    void main(){
+      float coverage=1.-smoothstep(.22,.5,length(gl_PointCoord-vec2(.5)));
+      gl_FragColor=vec4(0.,0.,0.,coverage);
+    }`);
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  const at=gl.getAttribLocation(program,'particle');
+  gl.enableVertexAttribArray(at);
+  gl.vertexAttribPointer(at,3,gl.FLOAT,false,0,0);
+  const viewport=gl.getUniformLocation(program,'viewport');
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  return ()=>{
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(viewport,W,H);
+    gl.bufferData(gl.ARRAY_BUFFER,frame.subarray(0,count*3),gl.DYNAMIC_DRAW);
+    gl.drawArrays(gl.POINTS,0,count);
+  };
+}
+
+// Without WebGL, composite black dots into one transparent bitmap per frame.
+function bitmapRenderer(ctx){
+  let image;
+  return ()=>{
+    const w=canvas.width,h=canvas.height;
+    if(!image||w!==image.width||h!==image.height)image=ctx.createImageData(w,h);
+    const rgba=image.data;
+    rgba.fill(0);
+    for(let i=0;i<count*3;i+=3){
+      const x=frame[i]*pixel-.5,y=frame[i+1]*pixel-.5,r=frame[i+2]*.5;
+      const left=max(0,Math.ceil(x-r)),right=min(w-1,x+r);
+      const top=max(0,Math.ceil(y-r)),bottom=min(h-1,y+r);
+      for(let v=top;v<=bottom;v++)for(let u=left;u<=right;u++){
+        const q=((u-x)**2+(v-y)**2)/(r*r);
+        if(q>=1)continue;
+        const a=clamp((1-sqrt(q))/.56),k=(v*w+u)*4+3;
+        rgba[k]+=(255-rgba[k])*a*a*(3-2*a);
+      }
+    }
+    ctx.putImageData(image,0,0);
+  };
 }
 function fitEdge(p,delta,limit,seed){
   const room=max(0,(delta>0?limit-p:p)-3);
@@ -191,6 +255,8 @@ function setPaused(value){
   seal.src=paused?'assets/fieldwork.svg':'assets/fieldwork.gif';
   wake();
 }
+canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();cancelAnimationFrame(raf);raf=0});
+canvas.addEventListener('webglcontextrestored',()=>{paint=gpuRenderer(gl);last=null;resize();wake()});
 canvas.addEventListener('pointermove',track);
 canvas.addEventListener('pointerdown',e=>{
   if(e.pointerType!=='mouse'&&e.isPrimary)canvas.setPointerCapture(e.pointerId);
@@ -207,12 +273,7 @@ reduced.addEventListener('change',()=>setPaused(reduced.matches));
 setPaused(paused);
 resize();
 async function init(){
-  const response=await fetch('assets/cloud.json');
-  const positions=await response.json();
-  cloud=order(positions.map(([x,y,area])=>[
-    (x/1920-.5)*1057/600, (y/1259-.5)*693/600+27.5/600, sqrt(area/Math.PI)*1057/1920
-  ]));
-  const n=cloud.length;
+  const n=desktopCount;
   particles=new Float32Array(5*n);offset=new Float32Array(4*n);
   for(let i=0;i<particles.length;i++)particles[i]=rand();
   forms=await Promise.all(names.map(name=>silhouette(name,n)));
