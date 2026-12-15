@@ -25,7 +25,14 @@ const motion = document.querySelector('.motion');
 const seal = document.querySelector('.seal img');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const portrait = matchMedia('(max-aspect-ratio: 6/5)');
-const names = ['ecodepot','chair','house','cycle','search'];
+const buildings = new Image();
+const cell=180, side=720;
+const stamp=document.createElement('canvas');
+stamp.width=stamp.height=side;
+const mask=stamp.getContext('2d',{willReadFrequently:true});
+const ink=new Uint32Array(side*side), samples=new Uint32Array(desktopCount);
+let columns,buildingCount,remaining=[];
+const recent=[];
 const {sin,cos,sqrt,abs,min,max,floor} = Math;
 const TAU = 2*Math.PI;
 const clamp = t => max(0,min(t,1));
@@ -35,46 +42,51 @@ function sequence(seed) {
 }
 const rand = sequence(8124);
 
-// Alternate spatial axes so adjacent particles stay together through a morph.
-function order(points,axis=0){
-  if(points.length<=24)return points;
-  points.sort((a,b)=>a[axis]-b[axis]);
-  const half=points.length>>1;
-  return order(points.slice(0,half),1-axis).concat(order(points.slice(half),1-axis));
+// Use every building once per pass. Keep the last dozen out of the next
+// selection even when a new pass begins, so the seam isn't noticeable.
+function nextBuilding(){
+  if(!remaining.length)remaining=Array.from({length:buildingCount},(_,i)=>i);
+  // Lead with a distinctive roofline or facade, even with motion disabled.
+  const available=recent.length
+    ? remaining.filter(id=>!recent.includes(id))
+    : [2,3,11,12,13,17,27,36,39];
+  const id=available[floor(Math.random()*available.length)];
+  remaining.splice(remaining.indexOf(id),1);
+  recent.push(id);
+  if(recent.length>min(12,floor(buildingCount/2)))recent.shift();
+  return id;
 }
 
-// Sample only the ink from the exported silhouettes, keeping the original aspect ratios.
-async function silhouette(name,n){
-  const img = new Image();
-  img.src = 'assets/'+name+'.svg';
-  await img.decode();
-  const stamp = document.createElement('canvas');
-  stamp.width = stamp.height = 1200;
-  const c = stamp.getContext('2d',{willReadFrequently:true});
-  const scale = 1168/max(img.naturalWidth,img.naturalHeight);
-  const w=img.naturalWidth*scale,h=img.naturalHeight*scale;
-  c.drawImage(img,600-w/2,600-h/2,w,h);
-  const data = c.getImageData(0,0,1200,1200).data;
-  const ink=[];
-  for(let i=3;i<data.length;i+=4)if(data[i]>127)ink.push(i>>2);
-  if(!ink.length)throw Error('Empty particle mask: '+name);
-  const random = sequence(389857+names.indexOf(name));
-  const size = [.90,.935,.96,.89,.87][names.indexOf(name)];
-  const points=[];
-  for(let i=0;i<n;i++){
-    // Stratify across the silhouette to retain narrow chair legs and fine strokes.
-    const p=ink[floor((i+random())*ink.length/n)];
-    const x=(p%1200+random()-600)/1200, y=(floor(p/1200)+random()-600)/1200;
-    const loose = random()>.94?random()**2:0;
-    points.push([size*x+(random()-.5)*loose*.34,size*y+(random()-.5)*loose*.34,loose]);
+// Reuse one mask and two point buffers, independent of the number of buildings.
+function silhouette(id,model){
+  mask.clearRect(0,0,side,side);
+  mask.drawImage(buildings,(id%columns)*cell,floor(id/columns)*cell,cell,cell,0,0,side,side);
+  const data=mask.getImageData(0,0,side,side).data;
+  let area=0;
+  for(let i=3;i<data.length;i+=4)if(data[i]>127)ink[area++]=i>>2;
+  if(!area)throw Error('Empty building mask: '+id);
+
+  // Sample evenly down the facade, then pair dots from left to right in
+  // equal-population strips so windows and rooflines move together.
+  const random=sequence(389857+id);
+  for(let i=0;i<desktopCount;i++){
+    const p=ink[floor((i+random())*area/desktopCount)];
+    samples[i]=((p%side)<<16)|floor(p/side);
   }
-  const sorted = order(points);
-  const model = new Float32Array(n*3);
-  for(let i=0;i<n;i++)model.set(sorted[i],i*3);
-  return model;
+  const strip=300;
+  for(let i=0;i<desktopCount;i+=strip)samples.subarray(i,i+strip).sort();
+  for(let i=0;i<desktopCount;i++){
+    const x=((samples[i]>>>16)+random())/side-.5;
+    const y=((samples[i]&65535)+random())/side-.5;
+    const loose=random()>.94?random()**2:0;
+    model[i*3]=.96*x+(random()-.5)*loose*.34;
+    model[i*3+1]=.96*y+(random()-.5)*loose*.34;
+    model[i*3+2]=loose;
+  }
 }
 
-let W,H,S,cx,cy,pixel,forms=[],particles,burst,offset,count;
+let W,H,S,cx,cy,pixel,particles,burst,offset,count;
+let source=new Float32Array(desktopCount*3),target=new Float32Array(desktopCount*3);
 let time=0,raf=0,last=null,paused=reduced.matches,ready=false,tilt=0,yaw=0,lastUser=-10;
 const mouse = {active:false,x:0,y:0,vx:0,vy:0,id:null};
 
@@ -98,14 +110,16 @@ function resize(){
   if(ready)draw(0);
 }
 
-// Hold the current silhouette, then interpolate directly into the next one.
-// All particles reach the target before the index advances, including search → logo.
 const morph=1.82, hold=5;
 const period=hold+morph;
+let started=0;
 function draw(dt){
-  const index=floor(time/period)%names.length;
-  const source=forms[index],target=forms[(index+1)%names.length];
-  const age=time%period-hold;
+  if(time-started>=period){
+    started+=period;
+    [source,target]=[target,source];
+    silhouette(nextBuilding(),target);
+  }
+  const age=time-started-hold;
   const force=mouse.active && time-lastUser<1.35;
   const recovery=Math.exp(-dt*8.2), extra=clamp((1.36-(time-lastUser))*2.6);
   const ease=1-Math.exp(-dt*3);
@@ -297,10 +311,15 @@ async function init(){
     burst[2*i]=cos(angle)*reach;
     burst[2*i+1]=sin(angle)*reach;
   }
-  forms=await Promise.all(names.map(name=>silhouette(name,n)));
+  buildings.src='assets/architecture.svg';
+  await buildings.decode();
+  columns=buildings.naturalWidth/cell;
+  buildingCount=columns*(buildings.naturalHeight/cell);
+  silhouette(nextBuilding(),source);
+  silhouette(nextBuilding(),target);
   ready=true;resize();wake();
 }
 init().catch(error=>{
   console.error(error);
-  canvas.style.background='center / min(46vw,55vh) auto no-repeat url("assets/ecodepot.svg")';
+  canvas.style.background='center / min(46vw,55vh) auto no-repeat url("assets/house.svg")';
 });
