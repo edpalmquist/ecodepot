@@ -74,7 +74,7 @@ async function silhouette(name,n){
   return model;
 }
 
-let W,H,S,cx,cy,pixel,forms=[],particles,offset,count;
+let W,H,S,cx,cy,pixel,forms=[],particles,burst,offset,count;
 let time=0,raf=0,last=null,paused=reduced.matches,ready=false,tilt=0,yaw=0,lastUser=-10;
 const mouse = {active:false,x:0,y:0,vx:0,vy:0,id:null};
 
@@ -114,6 +114,11 @@ function draw(dt){
   const turn=.037*sin(time*.56)+yaw, slope=.013*cos(time*.81)+tilt;
   const range2=(mouse.id !== null ? .203 : .17)**2;
   const dotScale=max(.32,(S/600)**.88)*sqrt(desktopCount/count);
+  // Aim the fringe toward the taglines, which sit below the artwork on phones.
+  const halfWidth=cx/S, above=cy/S, below=(H-cy)/S;
+  const spreadX=portrait.matches ? .66 : .68/halfWidth;
+  const spreadUp=portrait.matches ? .40 : .34/above;
+  const spreadDown=portrait.matches ? .59 : .34/below;
   const stride=desktopCount/count;
   for(let i=0;i<count;i++){
     // Take samples throughout the sorted model on small screens.
@@ -125,8 +130,17 @@ function draw(dt){
     const pulse=sin(a*TAU+time*(.61+.82*c));
     const travelX=target[p]-source[p],travelY=target[p+1]-source[p+1];
     const curve=mix*(1-mix)*(seed-.5)*.8;
-    const x=source[p]+travelX*mix-travelY*curve+turn*(b-.5)*.43+drift*pulse;
-    const y=source[p+1]+travelY*mix+travelX*curve+slope*(b-.5)*.43+drift*cos(b*TAU+time*(.61+.52*seed));
+    let x=source[p]+travelX*mix-travelY*curve+turn*(b-.5)*.43+drift*pulse;
+    let y=source[p+1]+travelY*mix+travelX*curve+slope*(b-.5)*.43+drift*cos(b*TAU+time*(.61+.52*seed));
+
+    // Each dot briefly leaves its own path and rejoins it before the next hold.
+    // Taper outward travel near the edges, especially on narrow phones.
+    if(u>0 && u<1){
+      const swell=4*mix*(1-mix);
+      const bx=burst[slot*2],by=burst[slot*2+1];
+      x+=swell*bx*spreadX*(bx>0?halfWidth-x:halfWidth+x);
+      y+=swell*by*(by>0?spreadDown*(below-y):spreadUp*(above+y));
+    }
 
     // Original spring, repulsion and pointer velocity model in canvas-local coordinates.
     let dx=offset[k],dy=offset[k+1],vx=offset[k+2],vy=offset[k+3];
@@ -276,6 +290,13 @@ async function init(){
   const n=desktopCount;
   particles=new Float32Array(5*n);offset=new Float32Array(4*n);
   for(let i=0;i<particles.length;i++)particles[i]=rand();
+  // Most dots trace the silhouette closely. A sparse fringe travels farther.
+  burst=new Float32Array(2*n);
+  for(let i=0;i<n;i++){
+    const angle=TAU*rand(), reach=rand()**5;
+    burst[2*i]=cos(angle)*reach;
+    burst[2*i+1]=sin(angle)*reach;
+  }
   forms=await Promise.all(names.map(name=>silhouette(name,n)));
   ready=true;resize();wake();
 }

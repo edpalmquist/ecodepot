@@ -83,7 +83,7 @@ summary::-webkit-details-marker {display:none}
   :root {
     --gutter:clamp(18px,5vw,44px);
     --mark:10vw;
-    --mark-top:6%;
+    --mark-top:max(6%,env(safe-area-inset-top));
     --row:clamp(26px,3.5vw,32px);
   }
   h1 {font-size:9.7vw}
@@ -102,12 +102,28 @@ summary::-webkit-details-marker {display:none}
 @media (max-aspect-ratio: 6/5) and (max-height:740px) {
   :root {--row:24px;--nav-gap:8px}
   .line span {top:80%}
+  .motion {
+    top:calc(var(--mark-top) + 14vw + 8px);
+    bottom:auto;
+    left:auto;
+    right:var(--gutter);
+    transform:none;
+  }
+  .home:has(.motion.paused) .projects {top:calc(2 * var(--row))}
 }
 @media(max-height:520px) and (min-aspect-ratio: 6/5) {
-  :root {--gutter:3.5vw;--foot:4vh;--mark:11vh;--row:24px}
+  :root {
+    --gutter:max(3.5vw,env(safe-area-inset-left),env(safe-area-inset-right));
+    --foot:max(4vh,env(safe-area-inset-bottom));
+    --mark:11vh;
+    --row:24px;
+  }
   .seal {width:14vh}
   .projects {position:absolute;left:100%;top:var(--row)}
   .socials a {width:24px}
   .line {font-size:min(2.65vw,5vh)}
+}
+@media(max-height:360px) and (min-aspect-ratio: 6/5) {
+  :root {--mark-top:4%;--nav-gap:6px}
 }
 @media(prefers-reduced-motion:reduce){* {transition:none!important}}
